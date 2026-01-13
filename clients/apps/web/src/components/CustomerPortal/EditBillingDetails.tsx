@@ -1,6 +1,7 @@
-import { useUpdateCustomerPortal } from '@/hooks/queries'
 import { setValidationErrors } from '@/utils/api/errors'
-import { enums, type Client, type schemas } from '@polar-sh/client'
+import { enums, type schemas } from '@polar-sh/client'
+import { PolarPortalError } from '@polar-sh/customer-portal/core'
+import type { UseMutationResult } from '@tanstack/react-query'
 import Button from '@polar-sh/ui/components/atoms/Button'
 import CountryPicker from '@polar-sh/ui/components/atoms/CountryPicker'
 import CountryStatePicker from '@polar-sh/ui/components/atoms/CountryStatePicker'
@@ -15,16 +16,24 @@ import {
 } from '@polar-sh/ui/components/ui/form'
 import { useCallback, useEffect } from 'react'
 import { useForm } from 'react-hook-form'
+
+type CustomerPortalCustomer = schemas['CustomerPortalCustomer']
+type CustomerPortalCustomerUpdate = schemas['CustomerPortalCustomerUpdate']
+
 const EditBillingDetails = ({
-  api,
   customer,
+  updateCustomer,
   onSuccess,
 }: {
-  api: Client
-  customer: schemas['CustomerPortalCustomer']
+  customer: CustomerPortalCustomer
+  updateCustomer: UseMutationResult<
+    CustomerPortalCustomer,
+    Error,
+    CustomerPortalCustomerUpdate
+  >
   onSuccess: () => void
 }) => {
-  const form = useForm<schemas['CustomerPortalCustomerUpdate']>({
+  const form = useForm<CustomerPortalCustomerUpdate>({
     defaultValues: {
       billing_name: customer.billing_name || customer.name,
       billing_address: customer.billing_address as schemas['AddressInput'],
@@ -49,27 +58,28 @@ const EditBillingDetails = ({
     }
   }, [country, setValue])
 
-  const updateCustomer = useUpdateCustomerPortal(api)
   const onSubmit = useCallback(
-    async (data: schemas['CustomerPortalCustomerUpdate']) => {
-      const { error, data: updatedCustomer } =
-        await updateCustomer.mutateAsync(data)
-      if (error) {
-        if (error.detail) {
-          setValidationErrors(error.detail, setError)
+    async (data: CustomerPortalCustomerUpdate) => {
+      try {
+        const updatedCustomer = await updateCustomer.mutateAsync(data)
+
+        reset({
+          billing_name: updatedCustomer.billing_name || updatedCustomer.name,
+          billing_address: updatedCustomer.billing_address as
+            | schemas['AddressInput']
+            | null,
+          tax_id: updatedCustomer.tax_id ? updatedCustomer.tax_id[0] : null,
+        })
+
+        onSuccess()
+      } catch (error) {
+        if (error instanceof PolarPortalError && Array.isArray(error.detail)) {
+          setValidationErrors(
+            error.detail as schemas['ValidationError'][],
+            setError,
+          )
         }
-        return
       }
-
-      reset({
-        billing_name: updatedCustomer.billing_name || updatedCustomer.name,
-        billing_address: updatedCustomer.billing_address as
-          | schemas['AddressInput']
-          | null,
-        tax_id: updatedCustomer.tax_id ? updatedCustomer.tax_id[0] : null,
-      })
-
-      onSuccess()
     },
     [updateCustomer, onSuccess, setError, reset],
   )
